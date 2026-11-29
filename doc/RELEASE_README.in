@@ -41,7 +41,7 @@ probes the devices that live on it. To run a different design, replace that
 file; the `.bin` files in `bitstreams/` are already in the form it takes.
 
 **From the board's own flash.** See "Installing to eMMC and QSPI" in
-`source/linux/README.md`. The board then boots with nothing attached. There,
+`source/doc/linux-guide.md`. The board then boots with nothing attached. There,
 the bitstream U-Boot loads is `/boot/rkz7100.bin` on the eMMC; put one there
 from `bitstreams/`.
 
@@ -123,8 +123,9 @@ Xilinx devices.
 
 | | |
 |---|---|
-| `source/README.md` | what the board is and what has been measured on it |
+| `source/README.md` | what the board is, and the repository layout |
 | `source/doc/RK_ZYNQ7100_User_Guide.md` | the board itself: power, clocks, banks, every peripheral with pin tables, and the known issues |
-| `source/pl/README.md` | the PL designs: address map, registers, and every block with its measurements |
-| `source/linux/README.md` | the Linux port, booting, and installing to flash |
-| `source/pl/sim/README.md` | the benches, and what each is built to catch |
+| `source/doc/hh-rk-zynq7100-design.md` | the PL designs: address map, registers, and every block with its measurements |
+| `source/pl/README.md` | building and loading the PL |
+| `source/doc/linux-guide.md` | the Linux port, booting, and installing to flash |
+| `source/doc/verification.md` | the benches, and what each is built to catch |

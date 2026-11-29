@@ -16,8 +16,8 @@
 `default_nettype none
 
 module axis_cdc_fifo #(
-    parameter integer DW    = 26,   // tuser + tlast + 24 bits of pixel
-    parameter integer AW    = 10    // 1024 entries
+    parameter integer DW = 26,  // tuser + tlast + 24 bits of pixel
+    parameter integer AW = 10   // 1024 entries
 ) (
     // ---------------------------------------------------------- write side
     input  wire          wclk,
@@ -33,76 +33,75 @@ module axis_cdc_fifo #(
     input  wire          rready
 );
 
-    localparam integer DEPTH = (1 << AW);
+  localparam integer DEPTH = (1 << AW);
 
-    // Dual-port memory. No reset and no initial contents: a word is only ever
-    // read after it has been written, which the pointers guarantee.
-    reg [DW-1:0] mem [0:DEPTH-1];
+  // Dual-port memory. No reset and no initial contents: a word is only ever
+  // read after it has been written, which the pointers guarantee.
+  reg [DW-1:0] mem[0:DEPTH-1];
 
-    // ⚠ Pointers are one bit WIDER than the address: with the addresses
-    // equal, only the wrap bit tells full from empty.
-    reg [AW:0] wbin  = {(AW+1){1'b0}};
-    reg [AW:0] wgray = {(AW+1){1'b0}};
-    reg [AW:0] rbin  = {(AW+1){1'b0}};
-    reg [AW:0] rgray = {(AW+1){1'b0}};
+  // ⚠ Pointers are one bit WIDER than the address: with the addresses
+  // equal, only the wrap bit tells full from empty.
+  reg [AW:0] wbin = {(AW + 1) {1'b0}};
+  reg [AW:0] wgray = {(AW + 1) {1'b0}};
+  reg [AW:0] rbin = {(AW + 1) {1'b0}};
+  reg [AW:0] rgray = {(AW + 1) {1'b0}};
 
-    // Gray-coded copies crossing the boundary, so a sample taken mid-change
-    // is the old value or the new one, never a third.
-    reg [AW:0] wgray_r1 = {(AW+1){1'b0}}, wgray_r2 = {(AW+1){1'b0}};
-    reg [AW:0] rgray_w1 = {(AW+1){1'b0}}, rgray_w2 = {(AW+1){1'b0}};
+  // Gray-coded copies crossing the boundary, so a sample taken mid-change
+  // is the old value or the new one, never a third.
+  reg [AW:0] wgray_r1 = {(AW + 1) {1'b0}}, wgray_r2 = {(AW + 1) {1'b0}};
+  reg [AW:0] rgray_w1 = {(AW + 1) {1'b0}}, rgray_w2 = {(AW + 1) {1'b0}};
 
-    function [AW:0] bin2gray(input [AW:0] b);
-        bin2gray = b ^ (b >> 1);
-    endfunction
+  function [AW:0] bin2gray(input [AW:0] b);
+    bin2gray = b ^ (b >> 1);
+  endfunction
 
-    // Needed only by the read-side reset below, which has to land the read
-    // pointer on wherever the writer has got to.
-    function [AW:0] gray2bin(input [AW:0] g);
-        integer k;
-        begin
-            gray2bin[AW] = g[AW];
-            for (k = AW - 1; k >= 0; k = k - 1)
-                gray2bin[k] = gray2bin[k+1] ^ g[k];
-        end
-    endfunction
-
-    // ------------------------------------------------------- write domain
-    wire [AW:0] wbin_next  = wbin + {{AW{1'b0}}, (wvalid & wready)};
-    wire        wfull      = (wgray == {~rgray_w2[AW:AW-1], rgray_w2[AW-2:0]});
-
-    assign wready = ~wfull;
-
-    always @(posedge wclk) begin
-        rgray_w1 <= rgray;
-        rgray_w2 <= rgray_w1;
-        if (wvalid & wready) mem[wbin[AW-1:0]] <= wdata;
-        wbin  <= wbin_next;
-        wgray <= bin2gray(wbin_next);
+  // Needed only by the read-side reset below, which has to land the read
+  // pointer on wherever the writer has got to.
+  function [AW:0] gray2bin(input [AW:0] g);
+    integer k;
+    begin
+      gray2bin[AW] = g[AW];
+      for (k = AW - 1; k >= 0; k = k - 1) gray2bin[k] = gray2bin[k+1] ^ g[k];
     end
+  endfunction
 
-    // -------------------------------------------------------- read domain
-    wire        rempty     = (rgray == wgray_r2);
-    wire [AW:0] rbin_next  = rbin + {{AW{1'b0}}, (rvalid & rready)};
+  // ------------------------------------------------------- write domain
+  wire [AW:0] wbin_next = wbin + {{AW{1'b0}}, (wvalid & wready)};
+  wire        wfull = (wgray == {~rgray_w2[AW:AW-1], rgray_w2[AW-2:0]});
 
-    assign rvalid = ~rempty;
-    assign rdata  = mem[rbin[AW-1:0]];
+  assign wready = ~wfull;
 
-    // ⚠ The synchronizers keep running through reset, and the read pointer
-    // resets to WHERE THE WRITER HAS GOT TO, not to zero: the unreset writer
-    // may sit anywhere, and a zeroed reader would replay up to DEPTH stale
-    // words. Allow the write-pointer synchronizer to settle during reset
-    // before restarting traffic (see the reset contract above).
-    always @(posedge rclk) begin
-        wgray_r1 <= wgray;
-        wgray_r2 <= wgray_r1;
-        if (!rrstn) begin
-            rbin  <= gray2bin(wgray_r2);
-            rgray <= wgray_r2;
-        end else begin
-            rbin  <= rbin_next;
-            rgray <= bin2gray(rbin_next);
-        end
+  always @(posedge wclk) begin
+    rgray_w1 <= rgray;
+    rgray_w2 <= rgray_w1;
+    if (wvalid & wready) mem[wbin[AW-1:0]] <= wdata;
+    wbin  <= wbin_next;
+    wgray <= bin2gray(wbin_next);
+  end
+
+  // -------------------------------------------------------- read domain
+  wire        rempty = (rgray == wgray_r2);
+  wire [AW:0] rbin_next = rbin + {{AW{1'b0}}, (rvalid & rready)};
+
+  assign rvalid = ~rempty;
+  assign rdata  = mem[rbin[AW-1:0]];
+
+  // ⚠ The synchronizers keep running through reset, and the read pointer
+  // resets to WHERE THE WRITER HAS GOT TO, not to zero: the unreset writer
+  // may sit anywhere, and a zeroed reader would replay up to DEPTH stale
+  // words. Allow the write-pointer synchronizer to settle during reset
+  // before restarting traffic (see the reset contract above).
+  always @(posedge rclk) begin
+    wgray_r1 <= wgray;
+    wgray_r2 <= wgray_r1;
+    if (!rrstn) begin
+      rbin  <= gray2bin(wgray_r2);
+      rgray <= wgray_r2;
+    end else begin
+      rbin  <= rbin_next;
+      rgray <= bin2gray(rbin_next);
     end
+  end
 
 endmodule
 

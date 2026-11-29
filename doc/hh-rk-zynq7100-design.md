@@ -40,7 +40,7 @@ MIO, DDR and clocks.
 
 Both designs also carry `fan_ctrl.v` (the fan's PWM output stage and its
 tachometer, on bank 11) and `emio_pads.v` (the board's I2C pins, handed to the
-PS as EMIO GPIOs). See "The fan" and "I2C" below.
+PS as EMIO GPIOs). See "2. Fan controller" and "11. I2C" below.
 
 ⚠ **The EMIO assembly is duplicated between the two top levels**, so a change
 to one has to be made to the other and then actually loaded — building is not
@@ -128,7 +128,7 @@ U-Boot did not.
 <a id="registers"></a>
 ### 2.3 Registers
 
-`FAN_STATUS` and `FAN_CTRL` are the last two words of the shared register file
+`FAN_STATUS` and `FAN_CTRL` are core registers of the shared register file
 (`0x18` and `0x1C` from its base; `0x8010_0018` and `0x8010_001C` in `board/`,
 `0x8000_0018` and `0x8000_001C` in `ddr/`).
 
@@ -234,7 +234,7 @@ is a stuck zero.
 reference, is counted through `IBUFDS_GTE2`'s `ODIV2`, which divides by two,
 so that reading is HALF the oscillator. In `ddr/`, which has no transceivers,
 Y8 is counted the same way. In `board/`, Y8's buffer has only one route into
-the fabric and the SFP transceivers need it (see "The SFP+ cages"), so Y8 is
+the fabric and the SFP transceivers need it (see "8. SFP+ cages"), so Y8 is
 counted through SFP1's user clock, its `TXOUTCLK`: the line rate / 40,
 phase-locked to Y8 by the PLL SFP1's `RATE` selects, so it carries Y8's ppm
 unchanged -- 78.125 MHz at the reset rate, 156.25 at 6.25 Gb/s and 257.8
@@ -263,7 +263,7 @@ the accesses would be the bottleneck being measured.
 
 `axi_bist.v` is an AXI master that fills memory with a pattern, reads it back,
 checks it, and reports errors, elapsed cycles and beats. Each instance gets a
-64-byte register window (see "Registers" under `board/` below).
+64-byte register window (see "13.2 Registers" below).
 
 **Measured on the hardware** with `pl/tools/bisttest.sh -m 8`:
 
@@ -275,11 +275,18 @@ checks it, and reports errors, elapsed cycles and beats. Each instance gets a
 798 of a theoretical 800 MB/s — 64 bits at 100 MHz, 99.8% of the port. Each
 engine can also interrupt the CPU when a run completes.
 
-`CTRL.STOP` prevents new bursts and drains address offers already presented
-to the slave, including an offer stalled before acceptance. A watchdog is an
-emergency abort: if transactions were in flight, reset the affected AXI path
-before reuse. The no-response simulation case exercises an unaccepted offer;
-it does not qualify recovery from partially accepted hardware transactions.
+`CTRL.STOP` stops issuing new bursts and completes any address, data and
+response transfers already in progress. The watchdog also stops issue. It
+clears `STATUS[0]` (busy), sets `STATUS[1]` (done) and `STATUS[3]` (timeout),
+and freezes the result registers. The IRQ is raised if enabled.
+
+`STATUS[8]` stays set while the timed-out traffic drains. Wait for it to clear
+before changing the run configuration or issuing START. ACK clears done and
+the IRQ pending bit without affecting the drain. If the slave resumes, the
+engine can run again after all old responses have retired. A permanently
+stalled slave requires a reset of the affected AXI path, including the engine.
+For the PL DDR3 engine, wait for `AUX[16]` to confirm CPU ownership before
+accessing memory through the CPU window.
 
 The test proves rather more than "no errors", which a self-contained
 write-then-read cannot:
@@ -395,7 +402,7 @@ not needed:
 |---|---|
 | `0x42` = `0xd0` | **HPD asserted** -- the ADV7611 is pulling hot-plug high |
 | `0x41` = `0x10` | the chip stays powered up on its own, with no override |
-| `0x9E` = `0x12` | its PLL is locked to our pixel clock |
+| `0x9E` = `0x12` | its PLL is locked to the PL's pixel clock |
 | ADV7611 `0x6F` bit 0 | **set** -- the receiver detects a TMDS clock on its input |
 
 So the transmitter drives a real signal, the cable carries it, and the
@@ -439,9 +446,9 @@ Everything up to the connector is proven:
 
 | | |
 |---|---|
-| `STATUS[1]` | **1** — the MMCM locked and is producing the pixel clock (synchronized into the register clock) |
+| `STATUS[2]` | **1** — the HDMI pixel-clock MMCM locked and is producing the pixel clock (synchronized into the register clock) |
 | ADV7511 at 0x39 | answers, revision `0x14`, takes the setup |
-| `0x9E` bit 4 | **set** — the ADV7511's PLL is locked to our pixel clock |
+| `0x9E` bit 4 | **set** — the ADV7511's PLL is locked to the PL's pixel clock |
 
 So the MMCM's pixel clock leaves through the ODDR, reaches the chip on the right
 pin, and the chip locks to it. What has **not** been shown is a picture, which
@@ -615,7 +622,9 @@ believing it can drop the threshold below a horizontal blanking interval, at
 which point every line looks like a frame. Until two agree, the threshold is
 a fixed 16,383 clocks: above the longest CEA-861 horizontal blank (2,680, at
 720p25) and below the shortest vertical one (36,000, at 480p), so even the
-first frame after the bitstream loads is found in every mode.
+first frame after the bitstream loads is found in every mode. A saturated
+interval or a blank longer than 16,383 clocks cannot confirm a line period.
+This keeps repeated signal interruptions from replacing a valid threshold.
 
 HSYNC and VSYNC are still watched. Their activity and observed polarities land
 in a status register, and they make good diagnostics precisely because nothing
@@ -625,15 +634,18 @@ depends on them.
 <a id="65--a-capture-source-cannot-be-stalled"></a>
 ### 6.5 Backpressure
 
-The ADV7611 sends pixels whether or not the VDMA is ready. One low cycle on
-TREADY destroys a pixel, and there is nowhere to put it.
+The ADV7611 supplies active pixels continuously. The capture block holds
+`TVALID`, data, SOF, and EOL stable until the FIFO accepts the offered beat.
+A stall confined to blanking can clear without losing any pixels. If another
+active pixel arrives while the output slot is occupied, capture discards
+the unqueued tail. After the pending beat drains, capture resumes at a frame
+boundary where it can queue SOF.
 
-Dropping it and carrying on would corrupt the frame geometry permanently,
-because the VDMA counts beats: the picture would shear and never recover. So a
-stall **abandons the rest of the frame**. The stream goes quiet until the next
-start of frame, the VDMA resynchronizes on that TUSER, and the cost is one
-dropped frame. The stalls are counted in a register, so the cost is visible
-rather than inferred.
+The stall counter records truncated frames that entered the FIFO. If the held
+beat is SOF, the count is deferred until it transfers. Frames skipped while
+the slot is occupied do not increment the counter. Disabling capture clears
+the abandonment diagnostics and stops queueing new beats. Any beat already
+offered still drains, and timing measurements continue.
 
 <a id="status-registers"></a>
 ### 6.6 Status registers
@@ -669,10 +681,11 @@ on all four.
 are positive, and the pixel and register clocks are deliberately
 incommensurate, so the snapshot handshake crosses a real asynchronous boundary.
 
-The backpressure case is the one that matters: one low cycle on TREADY must
-abandon exactly that frame, leave the next one perfect to the last pixel, and
-show up in `STAT2`. A block that ignored the stall entirely fails it in all
-three modes.
+The full-resolution bench stalls an active line in each mode and checks
+that the pending pixel transfers unchanged, the rest of the frame is
+discarded, and the next frame matches every pixel. The directed
+`hdmi_rx_control_tb` also holds EOL through horizontal blanking, holds SOF
+across a frame boundary, and disables capture with a transfer pending.
 
 <a id="the-capture-patch"></a>
 <a id="68-the-capture-patch"></a>
@@ -819,8 +832,10 @@ lines of it go in and the VDMA stops taking data; the receiver's frame buffer
 then fills, and `xilinx-csi2rxss` answers "stream line buffer full" by
 disabling the core until the stream is stopped, so only the first stream after
 boot works. The guard always accepts from the receiver,
-buffers 2048 beats, and on overflow or an idle gap of 200 us drops to the next
-frame start. Its drop counter shows the partial frame on every stream: about
+buffers 2048 beats (a whole line at 1296x972 and below, part of one at 1920
+and 2592 wide), and on overflow or an idle gap of 200 us drops to the next
+frame start. The VDMA then sees one short frame, which it recovers from on
+the next frame start, and the stream carries on. Its drop counter shows the partial frame on every stream: about
 1.26 million beats -- one frame -- on the first after boot, about 0.76 million
 on later ones. `AUX[15]` = 1 turns the dropping off, for comparison.
 
@@ -1000,7 +1015,7 @@ UG476 CPLL requirement) from the reference through a `BUFH`, which needs
 `IBUFDS_GTE2.O` in the fabric; `O` and `ODIV2` cannot both have that route.
 With a frequency counter on `ODIV2`, routing fails with two unroutable pins on
 `O`; with that load removed, it routes completely. So `FREQ1` counts SFP1's
-`TXOUTCLK` instead -- see "The oscillators".
+`TXOUTCLK` instead -- see "3. Frequency counters".
 
 ⚠ **The two CPLL-sequencing `BUFH`s must sit in the transceivers' clock
 region, `X1Y3`.** Left alone, the placer puts them in `X0Y3`, where
@@ -1014,6 +1029,31 @@ intended.
 `STABLE_CLOCK_PERIOD` from its DRP clock setting; at the default 60 MHz that is
 16 ns, and on this design's 100 MHz clock every reset wait would run at 62%
 of its intended length. `build.tcl` sets it to 100.
+
+`errs` counts 40-bit words with a PRBS error and `cycs` counts words; both
+saturate, so errs / (cycs x 40) is a lower bound on the bit error rate. The
+pair is copied every 4096 user clocks and handed to the register domain by a
+toggle, so separate MMIO reads can span snapshots: stop RX and wait for the
+final copy when a stable pair is needed, and end a measurement before either
+counter saturates (about 16.7 seconds for `cycs` at the fastest rate). After
+changing LOOPBACK or the PRBS selects, pulse the receiver reset (`RESET`), then
+reset the counters (`CHn_PULSE` bit 1); after a RATE change, reset the counters
+once `RATE_STAT` clears. With a passive DAC between the cages, use LOOPBACK
+`000` and the same rate on both, so each checker grades the other cage's
+transmitter. `gtxtest.sh` does all of this.
+
+A rate change holds the channel in soft reset while it programs the
+transceiver. If a DRP read or write times out, the sequence reports failure
+and keeps both directions in reset. The applied-rate field retains the last
+programmed rate. The status bits for TX and RX startup indicate when the
+channel is usable.
+
+After either a rate or a raw DRP timeout, `RATE_STAT[13:12]` reports which
+ports still await their original `DRPRDY`. A new rate remains queued until
+that response arrives. Raw commands to a blocked port return done with the
+timeout flag and zero data. Write the failed rate again to queue a retry.
+If the port never responds, reload the PL to
+reinitialize the transceiver. The other port can continue independently.
 
 ⚠ **Xilinx's IBERT cannot express a loopback between these two cages from
 batch Tcl**, which is why this uses gtwizard and the transceiver's own PRBS.
@@ -1173,7 +1213,7 @@ a MIG controller and maps it where Linux can reach it.
 | Window | Slave |
 |---|---|
 | `0x4000_0000` .. `0x7FFF_FFFF` (M_AXI_GP0) | MIG → PL DDR3, 1 GB |
-| `0x8000_0000` .. `0xBFFF_FFFF` (M_AXI_GP1) | `axi4_regs` — the register file (see "Registers" under `board/`) |
+| `0x8000_0000` .. `0xBFFF_FFFF` (M_AXI_GP1) | `axi4_regs` — the register file (see "13.2 Registers") |
 
 The mapping falls out of the hardware: **GP0's window is exactly 1 GB and PS
 DDR ends at `0x3FFF_FFFF`**, so the PL DRAM drops in at `0x4000_0000` with no
@@ -1191,8 +1231,8 @@ bus is the limit either way. Raising it is one constant in `gen_mig_prj.py`
 plus the two CAS latencies the part's MIG description tabulates against the
 period.
 
-Bandwidth needs a PL-side master. BIST engine 2 (see "Engine 2: PL DDR3, from
-inside the fabric") sweeps the MIG from the fabric; moving data between PL
+Bandwidth needs a PL-side master. BIST engine 2 (see "4.1 PL DDR3
+engine") sweeps the MIG from the fabric; moving data between PL
 DDR3 and PS DDR at speed would need a DMA engine between the MIG and
 `S_AXI_HP`, which this design does not have.
 
@@ -1342,7 +1382,10 @@ protocol converter ahead of the crossbar splits a CPU burst into single
 beats, so the file answers a `memcpy` the same way it answers `devmem`; it
 never sees a burst. Read responses hold their data and metadata while
 RREADY is low, including live counter/status values and sub-block read data.
-Core writes honor byte strobes; sub-block control writes require full words.
+Core registers honor individual byte strobes. Sub-block control writes
+require all four strobes. A zero-strobe beat has no effect. A nonzero
+partial sub-block beat is discarded and sets the transaction response to
+`SLVERR`. The slave completes the burst and applies its other valid beats.
 
 <a id="registers-1"></a>
 ### 13.2 Registers
@@ -1362,15 +1405,15 @@ directly on GP1 with no crossbar in front and therefore still takes bursts.
 | `0x14` | RO | `status`: `[0]` PL DDR3 calibrated (this also turns LED8 solid), `[1]` the MIG's MMCM, `[2]` the HDMI pixel clock's MMCM. The `ddr` design has the first two. |
 | `0x18` | RO | `FAN_STATUS` |
 | `0x1C` | RW | `FAN_CTRL` |
-| `0x20`–`0x2C` | RO | `FREQ0`–`FREQ3`, in Hz — see "The oscillators" |
+| `0x20`–`0x2C` | RO | `FREQ0`–`FREQ3`, in Hz — see "3. Frequency counters" |
 | `0x30` | RO | `FREQ_UPDATES`, 8 bits per channel: completed measurements |
 | `0x34` | RO | `[2:0]` which BIST engine is asserting its interrupt (`[2]` is the MIG's) |
 | `0x38` | RO | `CAPS`, `[2:0]` which BIST engines this design fitted |
-| `0x3C` | RW | `AUX`. `[0]` asks for the MIG to be handed to BIST engine 2 and `[31:16]` report the handover -- `[16]` owner, `[17]` switching, `[18]` idle, `[19]` write busy, `[23:20]` outstanding AW, `[27:24]` outstanding AR (see "Engine 2: PL DDR3, from inside the fabric"). `[15]` = 1 turns `cam_guard`'s frame dropping off (see "The camera"). |
+| `0x3C` | RW | `AUX`. `[0]` asks for the MIG to be handed to BIST engine 2 and `[31:16]` report the handover -- `[16]` owner, `[17]` switching, `[18]` idle, `[19]` write busy, `[23:20]` outstanding AW, `[27:24]` outstanding AR (see "4.1 PL DDR3 engine"). `[15]` = 1 turns `cam_guard`'s frame dropping off (see "7. Camera"). |
 | `0x40`–`0x7F` | RW | BIST engine 0 (`S_AXI_HP1`) |
 | `0x80`–`0xBF` | RW | BIST engine 1 (`S_AXI_HP2`) |
 | `0xC0`–`0xFF` | RO | capture, camera and Ethernet status. HDMI: `0xC0` {h_total, h_active}, `0xC4` {v_total, v_active}, `0xC8` {stalls, frames}, `0xCC` {updates, flags}. `0xD0` the AXI4-to-AXI3 burst-length overflow bits, `[0]` HDMI and `[1]` camera. Camera: `0xD4` the D-PHY byte clock in Hz, `0xD8` `[7:0]` its measurement count, `[8]` the video reset, `[9]` the IDELAYCTRL ready; `0xDC`–`0xEC` `cam_guard`'s counters -- frame starts in, frame starts out, beats dropped, cycles the receiver was held off, beats the VDMA took. `0xF4` the PL Ethernet core's status. (The `ddr` design puts BIST engine 2 in this window instead.) |
-| `0x100`–`0x13F` | RW | the GTX PRBS exerciser on the SFP lanes — see "The SFP+ cages" and the map below |
+| `0x100`–`0x13F` | RW | the GTX PRBS exerciser on the SFP lanes — see "8. SFP+ cages" and the map below |
 | `0x140`–`0x17F` | RW | BIST engine 2 (the MIG → PL DDR3) |
 | `0x180`–`0x1FF` | RO | unfitted, read as zero |
 
@@ -1390,10 +1433,10 @@ registers.
 | `0x110`, `0x124` | RO | per channel: `[0]` CPLL lock, `[1]`/`[2]` TX/RX reset done, `[3]`/`[4]` TX/RX startup FSM done, `[5]` CPLL feedback lost, `[6]` an error was seen, `[7]` the cage's LOS |
 | `0x114`, `0x128` | RO | per channel: erroneous 40-bit words, saturating |
 | `0x118`, `0x12C` | RO | per channel: RXUSRCLK2 cycles counted, saturating |
-| `0x130` | RW | `RATE`: `[1:0]` SFP1, `[5:4]` SFP2 -- 0 = 3.125, 1 = 6.25, 2 = 10.3125 Gb/s; 3 is refused. A write that changes a channel's rate starts its sequence; one written while a sequence runs starts another when it ends |
-| `0x134` | RO | `RATE_STAT`: `[1:0]` sequence busy per channel, `[5:4]` last sequence failed (DRP timeout), `[8]` QPLL locked, `[9]` QPLL reference lost, `[17:16]`/`[21:20]` the rate in effect |
-| `0x138` | RW | raw DRP access: write `[8:0]` address, `[12]` channel, `[16]` 1 = write, `[31:24]` = `0xD5` to start; read `[15:0]` data, `[16]` busy, `[17]` done, `[18]` timed out |
-| `0x13C` | RW | the data a raw DRP write sends |
+| `0x130` | RW | `RATE`: `[1:0]` SFP1, `[5:4]` SFP2. Rates 0, 1 and 2 select 3.125, 6.25 and 10.3125 Gb/s. Use 3 to leave that channel alone. The latest changed value or explicit retry runs when the port is available. |
+| `0x134` | RO | `RATE_STAT`: `[1:0]` sequence busy, `[5:4]` sequence failed (cleared when starting another attempt), `[8]` QPLL locked, `[9]` QPLL reference lost, `[13:12]` timed-out DRP response pending, `[17:16]`/`[21:20]` last applied rates. |
+| `0x138` | RW | Raw DRP access. Write `[8:0]` address, `[12]` channel, `[16]` 1 = write, `[31:24]` = `0xD5` to start. Read `[15:0]` data, `[16]` queued or active, `[17]` done, `[18]` timeout or blocked port. Writes to this command register are ignored while busy. |
+| `0x13C` | RW | Data captured when a raw write command is accepted. |
 
 The bicolor LED8 is solid once the PL DDR3 has calibrated and alternates at
 about 1.5 Hz off the counter until then; `LED[8]` hands it to software. A
@@ -1439,7 +1482,7 @@ Timing for the full design (`build.tcl` prints it as `==== TIMING` and writes
 | WHS | +0.054 ns (another build of the same sources: +0.052) |
 | Pixel-clock domain | constrained at 74.25 MHz; all 27 HDMI RX capture flops land in `ILOGIC` sites |
 | Utilization | 20,019 LUTs (7.2%), 24,081 flip-flops (4.3%), 14.5 block RAMs, 1 DSP; the LUT and flop counts move by a few tens between builds |
-| Critical warnings | two, both `Constraints 18-1056`: `sfp1_TXOUTCLK`/`sfp2_TXOUTCLK` completely override the wizard's `TXOUTCLK` clocks, which is what the XDC intends (see "The SFP+ cages") |
+| Critical warnings | two, both `Constraints 18-1056`: `sfp1_TXOUTCLK`/`sfp2_TXOUTCLK` completely override the wizard's `TXOUTCLK` clocks, which is what the XDC intends (see "8. SFP+ cages") |
 
 A build of these sources from a clean tree, converted with `bit2bin.py` and
 loaded through the FPGA manager on a running board, gives the ID, CAPS and
@@ -1453,14 +1496,20 @@ file quotes, reproduced from the committed RTL and nothing else.
 <a id="135-why-hand-written-rtl-instead-of-axi-gpio"></a>
 ### 13.5 Register implementation
 
-`axi4_regs.v` is about 200 lines of logic and has no IP to configure, so when a read
-returns the wrong value the cause is in one readable file. It is a real **AXI3**
-slave, not AXI4-Lite: in `ddr/` it sits directly on M_AXI_GP1, a full AXI3
-master, and the CPU does issue bursts (a cache-line fill through `/dev/mem`, a
-`memcpy`), so `AWLEN`/`ARLEN` are honored and `RLAST` lands on the right beat.
-An AXI-Lite slave wired straight to a GP port looks fine under `devmem` and
-then hangs the bus on the first burst. In `board/` the protocol converter
-ahead of the crossbar splits bursts first.
+In `ddr/`, `axi4_regs.v` takes ordinary AXI3 transactions directly from
+M_AXI_GP1, with one outstanding read and one outstanding write. It decodes
+FIXED, INCR and WRAP bursts using the accepted beat size (1, 2 or 4 bytes)
+and length. An unaligned INCR start advances from the aligned address after
+the first beat. WRAP stays within the aligned burst span. Register decoding
+uses the addressed word, and write strobes select the core register byte
+lanes. Sub-block commands require all four strobes. Burst addressing follows
+section A3.4 of the [Arm AXI protocol specification](https://documentation-service.arm.com/static/67ab5a186dbc975ccea91734).
+
+Unsupported sizes, reserved burst types and invalid WRAP lengths or start
+alignment return SLVERR. Rejected writes drain through WLAST without side
+effects. Rejected reads return zero with SLVERR on all requested beats,
+including RLAST. In `board/`, the crossbar's AXI4-Lite port supplies
+single beats after protocol conversion.
 
 <a id="two-traps"></a>
 <a id="136-two-traps"></a>
@@ -1476,7 +1525,7 @@ ahead of the crossbar splits bursts first.
 - **Apply the PS7 settings in one `set_property -dict` call.** Applied one at a
   time, the IP validates each against the state so far and refuses the 1.8 V
   MIO settings because bank 501 has not moved off its 3.3 V default yet.
-  `../linux/gen_ps7.tcl` applies them in one call for this reason.
+  `../linux/ps7_init_build.tcl` applies them in one call for this reason.
 
 <a id="why-the-register-file-stays-on-devmem"></a>
 <a id="137-why-the-register-file-stays-on-devmem"></a>
@@ -1493,7 +1542,7 @@ which is exactly what `devmem` is good for.
 <a id="verification"></a>
 ## 14. Verification
 
-The [simulation guide](verification.md) defines the automated checks.
+The [verification guide](verification.md) defines the automated checks.
 The following records distinguish measured hardware behavior from untested
 interfaces and configurations.
 
@@ -1560,7 +1609,7 @@ the USB cable is bad?`, which names the wrong suspect entirely.
 |---|---|---|
 | **Two optical modules** cabled to each other | `pl/tools/sfptest.sh` | Whether `LOS` rises when the far transmitter is disabled. `TX_DISABLE` is proven (above); `LOS` has only been read with copper modules, which report nothing useful on it. |
 | **An HDMI cable** from HDMI1 to a **monitor** | `sh pl/tools/hdmitest.sh` | A picture. Everything up to the connector is proven and a second ADV chip locks to the signal, but no monitor has displayed it -- a TV is pickier than an ADV7611 about InfoFrames. |
-| **A real HDMI source** into HDMI2 | `sh pl/tools/hdmirxtest.sh -c` | Capture from a source other than the board's own HDMI output. The loopback shares `video_timing.v` between the two ends; an external source negotiates EDID differently and has its own jitter. ⚠ Sources above 74.25 MHz pixel clock (1080p60) are **out of spec for this build** -- see "HDMI input" in [the PL design](hh-rk-zynq7100-design.md). |
+| **A real HDMI source** into HDMI2 | `sh pl/tools/hdmirxtest.sh -c` | Capture from a source other than the board's own HDMI output. The loopback shares `video_timing.v` between the two ends; an external source negotiates EDID differently and has its own jitter. ⚠ Sources above 74.25 MHz pixel clock (1080p60) are **out of spec for this build** -- see [6.3](#63-supported-capture-timings). |
 | **A wire between two known J8 pins** | `pl/tools/j8test.sh`, then drive one and read the other | The only thing that settles which physical header pin is which. The walking-ones test cannot catch a consistent permutation, because the write and the readback take the same path. One pin is settled: a jumper from J8 pin 36 to ground reads 0 on gpio 104 (`J8.36-IO17_P`) and on no other line, with the header's pull-ups holding the rest at 1. |
 | **An FMC card** | — | Neither design instantiates an FMC interface, including its I2C bus. The LA pin table has schematic and independent FMCOMMS2-port provenance; that external validation does not qualify this repository's designs or the remaining FMC pins. |
 
@@ -1574,12 +1623,11 @@ the PL (schematic sheet 18). That is a wire that does not exist.
 - The two USB connectors share one PHY.
 - The PCIe lanes are reversed.
 
+### 14.2 Unvalidated areas
 
-### 14.2 Tracked follow-up work
+These areas have not been validated on hardware:
 
-The following hardware validation remains:
-
-| Area | Follow-up |
+| Area | Not validated |
 |---|---|
 | SD boot | Cold boot with SW1 set to SD. |
 | HDMI | Monitor output, external-source capture and higher-rate timing. |
@@ -1587,3 +1635,4 @@ The following hardware validation remains:
 | SFP low-speed signals | Optical-module LOS behavior. |
 | J8 | Physical header-pin identity. |
 | GTX rate changes | Receiver recovery after switching down from 10.3125 Gb/s. |
+| BIST engine 2 interrupt | The UIO wake on GIC 66; engines 0 and 1 are verified. |

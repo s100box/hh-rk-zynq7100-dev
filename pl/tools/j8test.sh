@@ -13,7 +13,7 @@
 # ⚠ What this CANNOT catch: a consistent permutation. The write and the
 # readback take the same path, so if the bit order were reversed end to end
 # this would still pass. Only a wire between two known header pins settles
-# which physical pin is which -- see linux/README.md.
+# which physical pin is which -- see "The 40-pin header" in doc/linux-guide.md.
 #
 # sysfs gpio 584..617 = gpiochip0 lines 72..105 (the chip's base is 512)
 # = EMIO 18..51 = j8[0..33].

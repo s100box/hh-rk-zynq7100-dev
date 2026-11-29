@@ -15,10 +15,12 @@ Board listing: [RK-ZYNQ7100 on AliExpress](https://www.aliexpress.us/item/325680
 |---|---|
 | [Board guide](doc/RK_ZYNQ7100_User_Guide.md) | Hardware, pin provenance, electrical limits, and known issues. |
 | [Design](doc/hh-rk-zynq7100-design.md) | PL architecture, registers, peripherals, and hardware validation. |
-| [Coverage](doc/coverage.md) | Measured simulation baseline, source revisions, and uncovered cases. |
+| [Coverage](doc/coverage.md) | Measured simulation baseline, collection scope, and uncovered cases. |
 | [PL build guide](pl/README.md) | Synthesis, loading, and board-side test tools. |
-| [Linux guide](linux/README.md) | Build and boot entry points. |
+| [Linux README](linux/README.md) | Build and boot entry points. |
+| [Linux guide](doc/linux-guide.md) | Build, boot, installation, drivers, and troubleshooting. |
 | [Simulation guide](pl/sim/README.md) | Benches, elaboration, lint, and coverage. |
+| [Verification guide](doc/verification.md) | Bench inventory, test strategy, stub regeneration, and coverage commands. |
 | [Release guide](doc/releasing.md) | Packaging matching bitstreams, Linux images, and source archives. |
 | [RTL style](https://github.com/s100box/retrosim-build/blob/main/doc/rtl-style.md) | Shared formatting, local lint exceptions, and checked scope. |
 
@@ -29,7 +31,7 @@ Board listing: [RK-ZYNQ7100 on AliExpress](https://www.aliexpress.us/item/325680
 | `RK_ZYNQ7100_master.xdc` | Master constraints for PL pins. |
 | `pl/board/`, `pl/ddr/` | Full board and memory-test designs. |
 | `pl/sim/`, `pl/tools/` | Simulations and board-side checks. |
-| `linux/` | Buildroot configuration, boot files, drivers, and patches. |
+| `linux/` | Buildroot configuration, device trees, boot files, kernel patches, and host tools. |
 | `doc/` | Board, design, and release references. |
 | `package.sh` | Release archive builder. |
 
@@ -43,6 +45,7 @@ Versions are the ones everything here is built and run with.
 |---|---|---|
 | AMD Vivado | 2026.1 | the PL designs (`pl/board`, `pl/ddr`), batch Tcl or a generated project for the GUI, and the PS init |
 | Icarus Verilog | 14.0 (devel) | `pl/sim/run.sh`: every bench, and an elaboration of each top level against IP stubs |
+| Verible | v0.0-4053, optional for the hook | `pl/sim/lint.sh`: release lint and formatter checks |
 | Verilator | 5.049 (devel), optional | `pl/sim/run.sh`: a lint of both top levels, skipped when `verilator_bin` is not on `PATH`; `pl/sim/cov.sh`: code coverage of the benches |
 | Yosys | 0.65, optional | `pl/sim/run.sh`: a check that `fb_reader`'s line buffers synthesize to block RAM; skipped when `yosys` is not on `PATH` |
 | Python | 3.13 | Simulation runner, boot-init cache, `pl/bit2bin.py`, stub/XDC/MIG generators; `tkinter` for the host tests |
@@ -72,7 +75,7 @@ vivado -mode batch -nojournal -nolog -source board/build.tcl
 
 The [PL build guide](pl/README.md#getting-started) describes output paths,
 project generation, and loading through Linux. Follow the
-[Linux guide](linux/README.md) to build and boot the operating system.
+[Linux README](linux/README.md) to build and boot the operating system.
 
 The [hardware validation record](doc/hh-rk-zynq7100-design.md#verification)
 distinguishes tested boot paths and peripherals from remaining checks.
@@ -85,6 +88,7 @@ at a time. An unconfigured PL leaves the fan off.
 From the repository root:
 
 ```sh
+pl/sim/lint.sh
 pl/sim/run.sh
 python -m unittest discover -s linux/tests
 ```
@@ -94,7 +98,9 @@ Yosys block-RAM check run when their tools are installed. See the
 [simulation guide](pl/sim/README.md) for the complete scope and optional coverage.
 
 Enable the hook with `git config core.hooksPath .githooks`. It checks staged
-scripts and constraints, runs the PS7 generation/staging host tests, and runs the RTL gate when RTL or bench files change.
+scripts and constraints, runs the PS7 generation and staging host tests, and
+runs the RTL gate when RTL or bench files change. It also checks style when
+RTL, simulation files, or the style gate change.
 
 The host tests require Python's `tkinter` module; no display is needed. If the
 CAD suite's Python lacks it, set `PYTHON3` to a native host Python with Tk before
@@ -112,15 +118,18 @@ Licensed under either of
 
 at your option. Each source file says so in its `SPDX-License-Identifier`.
 
-These are licensed differently, as their headers say:
+These files are licensed differently:
 
-- The device trees (`linux/board/*.dts`) are GPL-2.0 (the U-Boot one GPL-2.0+),
-  like the kernel sources they include, and the kernel patches (`linux/board/patches/linux/`) are
-  under the kernel's GPL-2.0.
+- Three of the four device trees (`linux/board/*.dts`) are GPL-2.0, like the
+  kernel sources they include; the fourth, U-Boot's `zynq-rkz7100-uboot.dts`,
+  is GPL-2.0+. Each says so in its SPDX line.
+- The two kernel patches (`linux/board/patches/linux/`) modify GPL-2.0 kernel
+  sources and are under the kernel's GPL-2.0. As patches, they carry no
+  license header of their own.
 - `linux/board/ps7_init_gpl.c` and `ps7_init_gpl.h` are generated by Vivado
   and are GPL-2.0-or-later, as Xilinx's notice in them and their SPDX line
   say. The XSDB `ps7_init.tcl` is generated locally during PL builds and is
-  excluded from the current source tree and release archives. See
+  excluded from the source tree and release archives. See
   [PS init generation](doc/linux-guide.md#regenerating-the-ps-init).
 - `doc/*.csv` is board data from the vendor's documents.
 

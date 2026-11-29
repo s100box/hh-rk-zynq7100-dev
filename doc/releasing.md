@@ -16,7 +16,7 @@ sh package.sh --pl <pl/board build dir> --ddr <pl/ddr build dir> \
 Build the artifacts from the same committed source revision that will be
 archived. The source snapshot excludes external tools and `retrosim-build`;
 the release README explains how to supply those dependencies beside `source/`.
-The current source tree and release archives omit generated `ps7_init.tcl`.
+The source tree and release archives omit the generated `ps7_init.tcl`.
 Users regenerate it during the PL build or with the standalone
 [PS7 generation command](linux-guide.md#regenerating-the-ps-init) for JTAG boot.
 

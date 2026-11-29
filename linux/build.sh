@@ -215,7 +215,7 @@ cat <<EOF
 
 Next, either:
   * SD card: write output/images/sdcard.img to a card, set SW1 to SD (both
-    switches OFF) and power up. See linux/README.md, "Boot from an SD card".
+    switches OFF) and power up. See doc/linux-guide.md, "Boot from an SD card".
   * Network: copy the images into a TFTP root with
        $HERE/stage-tftp.sh <tftproot>
     serve it, set SW1 to JTAG (both ON), and JTAG-load U-Boot:

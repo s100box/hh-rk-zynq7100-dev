@@ -14,7 +14,7 @@ appears it is one these files carry out.
 Two external sources sit behind that work:
 
 - **The vendor schematic** (24 sheets, a scanned PDF). Every PL pin comes from the drawing and agrees with Vivado's own pinout for `xc7z100ffg900-2` on pin function, bank and differential partner: all 367 PL pins. It remains the only source for the parts nothing here has driven: the FMC beyond its LA pins, and the PCIe, SATA and FMC transceiver lanes.
-- **[rk-zynq7100-fmcomms2-linux](https://github.com/R0Y00/rk-zynq7100-fmcomms2-linux)**, a board-tested AD9361/FMCOMMS2 port. It was the starting point for the MIO assignment, the PS DDR3 part and the FMC LA pins, and it independently corroborates the schematic on those. The PS configuration in this repository is applied, verified and booted on its own terms ([section 22](#22-where-the-board-data-came-from)).
+- **[rk-zynq7100-fmcomms2-linux](https://github.com/R0Y00/rk-zynq7100-fmcomms2-linux)**, a board-tested AD9361/FMCOMMS2 port. It was the starting point for the MIO assignment, the PS DDR3 part and the FMC LA pins, and it independently corroborates the schematic on those. Its PS7 configuration is used verbatim apart from TTC1, and this repository applies, verifies and boots it ([section 22](#22-where-the-board-data-came-from)).
 
 The companion file [`RK_ZYNQ7100_master.xdc`](../RK_ZYNQ7100_master.xdc), in the repository root, has a constraint line for every PL signal described here.
 
@@ -94,7 +94,7 @@ The companion file [`RK_ZYNQ7100_master.xdc`](../RK_ZYNQ7100_master.xdc), in the
    - a serial port wired to the PS UART0.
 3. **Boot mode.** Set DIP switch SW1 (see [section 4](#4-boot-configuration-and-reset)).
 4. **Vivado design.** Part `xc7z100ffg900-2`.
-   - The `processing_system7` block needs this board's MIO, clocks and DDR ([section 7](#7-ps-peripherals-mio)). Apply [`../linux/board/ps7_config.tcl`](../linux/board/ps7_config.tcl). That file is not a transcription of anyone's reference: it is the configuration this board boots on, it generates the `ps7_init` that SPL and U-Boot are built from, and both PL designs apply and then **verify** it setting by setting, so a value the IP quietly refuses stops the build instead of producing a board that half works.
+   - The `processing_system7` block needs this board's MIO, clocks and DDR ([section 7](#7-ps-peripherals-mio)). Apply [`../linux/board/ps7_config.tcl`](../linux/board/ps7_config.tcl). That file is the FMCOMMS2 port's `ps_reference.tcl`, taken verbatim apart from TTC1 for the fan ([section 22](#22-where-the-board-data-came-from)). It is the configuration this board boots on, it generates the `ps7_init` that SPL and U-Boot are built from, and both PL designs apply and then **verify** it setting by setting, so a value the IP quietly refuses stops the build instead of producing a board that half works.
    - [`../pl/board/build.tcl`](../pl/board/build.tcl) is a complete worked example: batch Tcl, from an empty directory to a bitstream; `project` as a second argument stops at a project the GUI can open.
 5. **Constraints.** Copy the PL constraints you need from `RK_ZYNQ7100_master.xdc`. Every line is commented out; the two designs under [`../pl/`](../pl/README.md) show which lines a working design ends up with.
 6. **Configured.** Once the PL is configured, the FPGA DONE LED (LED1, white) lights.
@@ -112,7 +112,7 @@ repository rather than described only in prose:
 | Fabric masters reaching PS DRAM, and a fabric interrupt | [`../pl/board/rtl/axi_bist.v`](../pl/board/rtl/axi_bist.v) | 798 MB/s per HP port, 0 errors; `IRQ_F2P` wakes a `/dev/uio` reader |
 | HDMI output: pixel clock, CEA timing, a test pattern | [`../pl/board/rtl/hdmi_out.v`](../pl/board/rtl/hdmi_out.v) | The ADV7511 locks to it, and an ADV7611 at the far end of a loopback locks to the TMDS |
 | HDMI input as a V4L2 capture device | [`../pl/board/rtl/hdmi_rx_capture.v`](../pl/board/rtl/hdmi_rx_capture.v) | `/dev/video0`; captures 1280x720p60, checked pixel by pixel against the test pattern |
-| Simulation before a 20-minute Vivado run | [`../pl/sim/`](../pl/sim/README.md) | 17 self-checking benches, an elaboration of each top level and a Verilator lint, in minutes |
+| Simulation before a 20-minute Vivado run | [`../pl/sim/`](../pl/sim/README.md) | 18 self-checking benches, an elaboration of each top level and a Verilator lint, in minutes |
 
 ---
 
@@ -249,8 +249,8 @@ had just rewritten. See "Reflashing from Linux" in
 
 ### Measured on the hardware
 
-Each of these four clocks a counter in the PL that Linux reads (`pl/README.md`,
-"The oscillators, counted"). For Y2 and Y9 that counter is their only
+Each of these four clocks a counter in the PL that Linux reads ([the PL design](hh-rk-zynq7100-design.md#3-frequency-counters),
+section 3). For Y2 and Y9 that counter is their only
 consumer, so nothing else would reveal a fault in them: a part that was not
 fitted, is dead, or was fitted at the wrong frequency looks exactly like one
 nothing happens to use. For Y7 and Y8 it turns a symptom into a number:
@@ -317,7 +317,7 @@ Read from schematic sheet 2. This is the map in
 [`../linux/board/ps7_config.tcl`](../linux/board/ps7_config.tcl), which the PL
 builds apply and verify and which generates the `ps7_init` that SPL and U-Boot
 are built from. The board boots from QSPI and eMMC on it with nothing
-attached. The FMCOMMS2 port's `ps_reference.tcl` agrees.
+attached. Apart from TTC1, it is the FMCOMMS2 port's `ps_reference.tcl` verbatim.
 
 | MIO | Function | Notes |
 |---|---|---|
@@ -586,7 +586,7 @@ straps), and both ports rely on that: neither design adds IDELAYs of its own.
 | | PHY1 (RJ1) | PHY2 (RJ2) |
 |---|---|---|
 | Linux name | `eth0` | `eth1` |
-| MAC address (this board's) | `02:00:da:b9:ee:0e` | `02:00:da:b9:ee:0f` |
+| MAC address (example) | `02:00:12:34:56:0e` | `02:00:12:34:56:0f` |
 | Both from | the EEPROM, at 0x20 | the EEPROM, at 0x26 |
 | `phy-mode` | `rgmii-id` | `gmii` -- GEM1 to the core is GMII; it also leaves PHY2's delays as strapped |
 | Needs | nothing in the PL | the full bitstream, `CONFIG_XILINX_GMII2RGMII`, and `S15fpga` |
@@ -636,7 +636,8 @@ Use one connector at a time; they share the same signals.
 
 **On the hardware.** MIO7 has to be pulsed before the PHY answers
 at all -- the PS7 init leaves it tri-stated, and the symptom is
-`ci_hdrc: unable to init phy: -110`; see `linux/README.md`. Once it is, the
+`ci_hdrc: unable to init phy: -110`; see "The USB PHY reset on MIO7" in
+[the Linux guide](linux-guide.md#the-usb-phy-reset-on-mio7). Once it is, the
 host side reaches `USB 2.0 started`, and the device side (the `-usbdev`
 device tree) gives a `ci_hdrc.0` UDC that an ACM gadget binds to.
 
@@ -946,9 +947,9 @@ CEA-861 timing and a 24-bit test pattern come from `pl/board/rtl/hdmi_out.v`;
 
 | | |
 |---|---|
-| MMCM | locked — register `0x14` bit 1 in the PL |
+| MMCM | locked — register `0x14` bit 2 in the PL |
 | ADV7511 | answers, revision `0x14`, accepts the setup |
-| `0x9E` bit 4 | **set** — its PLL is locked to our pixel clock |
+| `0x9E` bit 4 | **set** — its PLL is locked to the PL's pixel clock |
 
 So the pixel clock leaves through its `ODDR`, reaches the chip on the right
 pin, and the chip locks to it. **No picture has been seen**, because that needs
@@ -1376,7 +1377,7 @@ PetaLinux 2025.2. What this guide took from it:
 
 | Taken | Status here |
 |---|---|
-| `ps_reference.tcl`, the PS7 configuration | Not used. The PS7 configuration here is [`../linux/board/ps7_config.tcl`](../linux/board/ps7_config.tcl), applied **and verified setting by setting** by both PL builds; it generates the `ps7_init` that SPL and U-Boot are built from, and boots the board stand-alone from QSPI and eMMC. |
+| `ps_reference.tcl`, the PS7 configuration | Taken verbatim apart from TTC1, enabled for the fan, as [`../linux/board/ps7_config.tcl`](../linux/board/ps7_config.tcl). Both PL builds apply it **and verify it setting by setting**; it generates the `ps7_init` that SPL and U-Boot are built from, and boots the board stand-alone from QSPI and eMMC. |
 | `system_constr.xdc`, the FMC LA pins | Corroborates the schematic reading. Reproduced in the master XDC. **Still unverified on hardware** -- no FMC card has been fitted. |
 | The boot flow | Not used. This board boots from a microSD card that carries SPL, U-Boot, the bitstream, the kernel and the root, or from SPL and U-Boot in QSPI to `extlinux` on the eMMC; either way U-Boot's PREBOOT loads the bitstream ([section 4](#4-boot-configuration-and-reset)). |
 | Its address map | Not reused. Both designs here put the PL DDR3 at `0x4000_0000` (M_AXI_GP0); the full design's register file is at `0x8010_0000` and its VDMAs and CSI-2 receiver below that, and the `ddr` design's register file at `0x8000_0000` (both M_AXI_GP1). |

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: 2026 Howard M. Harte
+
+# Keep .v files compatible with the build's Verilog-2005 source mode.
+# SystemVerilog always_comb is unavailable in this mode.
+-always-comb
+
+# Verilog-2005 tasks/functions use an implicit static lifetime with automatic
+# as the opt-in. Explicit static lifetime is a SystemVerilog declaration.
+-explicit-function-lifetime
+
+# Verilog-2005 ANSI task/function arguments may use implicit reg storage.
+-explicit-function-task-parameter-type
+
+# Keep the established parameter sizing and signedness from the assigned
+# expression. SystemVerilog data type declarations are unavailable here.
+-explicit-parameter-storage-type
+
+# Verilog-2005 tasks use the same implicit lifetime as functions.
+-explicit-task-lifetime
+
+# Verilog-2005 requires an explicit range for an unpacked array. Preserve the
+# declared index order, which can matter in initializers and memory loads.
+-unpacked-dimensions-range-ordering

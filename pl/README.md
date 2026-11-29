@@ -138,6 +138,15 @@ Zynq on the JTAG chain, the cable serial is not optional.** Filtering on
 `name =~ "APU*"` alone then matches every Zynq's APU, and `rst -system` on the
 wrong one resets another board in the middle of its work.
 
+### Ethernet frame library
+
+`eth_mac_tx.sv`, `eth_mac_rx.sv` and `eth_crc32.sv` are a standalone
+Ethernet frame library for fabric-side designs. The board design does
+not use it: the PL Ethernet port runs on the PS GEM1 MAC over EMIO.
+The `eth_mac_tb` and `eth_crc32_tb` simulations qualify the library's
+frame and CRC behavior. The library has no board-level qualification.
+See the [integration status](../doc/hh-rk-zynq7100-design.md#101-integration-status).
+
 ### Board tools
 
 | | |

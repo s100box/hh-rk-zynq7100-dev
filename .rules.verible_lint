@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: 2026 Howard M. Harte
+
+# Parameters and localparams share the board's ALL_CAPS_SNAKE convention.
+-parameter-name-style

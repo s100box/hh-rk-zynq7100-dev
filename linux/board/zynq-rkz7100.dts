@@ -234,7 +234,7 @@
 	};
 
 	/*
-	 * The PL register file and the two BIST engines' interrupts.
+	 * The full board design's register file and three BIST interrupts.
 	 *
 	 * The registers themselves are reached through /dev/mem -- they are a
 	 * bring-up facility, not a device with a driver. What needs the kernel is

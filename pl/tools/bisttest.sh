@@ -64,6 +64,22 @@ ebase() {
 }
 ereg()  { printf '0x%X' $(( $(ebase "$1") + $2 )); }
 
+# UIO indices depend on probe order. The kernel exports the page base
+# and the register window's offset within that page separately.
+bist_uio() {
+    _wanted=$(ebase "$1")
+    for _uio in /sys/class/uio/uio*; do
+        _map="$_uio/maps/map0"
+        read -r _addr 2>/dev/null < "$_map/addr" || continue
+        read -r _offset 2>/dev/null < "$_map/offset" || continue
+        if [ $(( _addr + _offset )) -eq $(( _wanted )) ]; then
+            printf '%s\n' "${_uio##*/}"
+            return 0
+        fi
+    done
+    return 1
+}
+
 CTRL=0x00; ADDR=0x04; BURSTS=0x08; SEED=0x0C; STATUS=0x10
 ERRORS=0x14; CYCLES=0x18; ERRBITS=0x1C; BADADDR=0x20
 BADEXP=0x24; BADGOT=0x28; BEATS=0x2C; ACK=0x30
@@ -273,60 +289,73 @@ esac
 # ------------------------------------------------------------- interrupts
 echo ""
 echo "=== the fabric interrupt ==="
-if [ ! -e /dev/uio0 ]; then
-    note "no /dev/uio0 -- CONFIG_UIO_PDRV_GENIRQ off, or the device tree"
-    note "nodes are missing. Skipped, not failed."
-else
-    for u in 0 1; do
-        e=$u
-        case " $ENGINES " in *" $e "*) ;; *) continue ;; esac
-        [ -e /dev/uio$u ] || { note "no /dev/uio$u"; continue; }
+for e in $ENGINES; do
+    if ! uio=$(bist_uio "$e") || [ ! -c "/dev/$uio" ]; then
+        note "engine $e: no UIO node for $(ebase "$e"); interrupt check skipped"
+        continue
+    fi
+    if [ "$e" = "2" ]; then
+        tgt=${TARGET:-0x00000000}
+        take_mig || continue
+    else
         tgt=${TARGET:-0x3F000000}
+    fi
 
-        # Clear anything already pending, at BOTH ends. The engine's irq is a
-        # level held until ACK, and uio_pdrv_genirq masks the GIC line in its
-        # handler and leaves userspace to re-arm it by writing a 4-byte 1.
-        # Re-arming before clearing the engine would just re-fire instantly.
-        wr $(ereg $e $ACK) 0x1
-        printf '\001\000\000\000' > /dev/uio$u 2>/dev/null || true
+    # Clear the engine before re-arming the masked level interrupt.
+    wr "$(ereg "$e" "$ACK")" 0x1
+    if ! printf '\001\000\000\000' 2>/dev/null > "/dev/$uio"; then
+        bad "engine $e: cannot re-arm /dev/$uio"
+        [ "$e" != "2" ] || give_mig_back
+        continue
+    fi
 
-        before=$(cat /sys/class/uio/uio$u/event 2>/dev/null || echo 0)
+    if ! before=$(cat "/sys/class/uio/$uio/event" 2>/dev/null); then
+        bad "engine $e: cannot read $uio event counter"
+        [ "$e" != "2" ] || give_mig_back
+        continue
+    fi
 
-        # ⚠ The reader has to be blocked in read() BEFORE the engine is
-        # started. uio records the event count at open(), so an interrupt that
-        # arrives first is already accounted for and the next read() blocks
-        # forever. A run finishes in microseconds, far quicker than a shell
-        # can start `dd`, so a reader started afterward blocks forever on
-        # hardware that did interrupt; /proc/interrupts (GIC 61 and 62) shows
-        # the difference.
-        # ⚠ No `timeout` here: this board's busybox does not have it, and
-        # `timeout 5 dd ...` exits 127 immediately, which looks exactly like
-        # "the interrupt never arrived" and sends you looking at working
-        # hardware. This watchdog uses only sleep and kill.
-        dd if=/dev/uio$u bs=4 count=1 >/dev/null 2>&1 &
-        ddpid=$!
-        ( sleep 5; kill $ddpid 2>/dev/null ) &
-        killer=$!
-        sleep 1
+    # ⚠ The reader has to be blocked in read() BEFORE the engine is
+    # started. uio records the event count at open(), so an interrupt that
+    # arrives first is already accounted for and the next read() blocks
+    # forever. A run finishes in microseconds, far quicker than a shell
+    # can start `dd`, so a reader started afterward blocks forever on
+    # hardware that did interrupt; /proc/interrupts shows
+    # the difference.
+    # ⚠ No `timeout` here: this board's busybox does not have it, and
+    # `timeout 5 dd ...` exits 127 immediately, which looks exactly like
+    # "the interrupt never arrived" and sends you looking at working
+    # hardware. This watchdog uses only sleep and kill.
+    dd if="/dev/$uio" bs=4 count=1 >/dev/null 2>&1 &
+    ddpid=$!
+    ( sleep 5; kill $ddpid 2>/dev/null ) &
+    killer=$!
+    sleep 1
 
-        wr $(ereg $e $ADDR)   "$tgt"
-        wr $(ereg $e $BURSTS) 1024
-        wr $(ereg $e $SEED)   0x5EED
-        # irq_en | start, mode 2
-        wr $(ereg $e $CTRL) $(printf '0x%X' $(( 1 | (1 << 4) | (2 << 8) )))
+    wr "$(ereg "$e" "$ADDR")" "$tgt"
+    wr "$(ereg "$e" "$BURSTS")" 1
+    wr "$(ereg "$e" "$SEED")" 0x5EED
+    # irq_en | start, mode 1 (read/check only). The comparison
+    # result is irrelevant to completion of this interrupt probe.
+    wr "$(ereg "$e" "$CTRL")" 0x111
 
-        if wait $ddpid; then
-            kill $killer 2>/dev/null
-            after=$(cat /sys/class/uio/uio$u/event 2>/dev/null || echo 0)
-            ok "engine $e interrupted the CPU (uio$u events $before -> $after)"
+    if wait $ddpid; then
+        kill $killer 2>/dev/null
+        if after=$(cat "/sys/class/uio/$uio/event" 2>/dev/null) &&
+            [ "$before" != "$after" ]; then
+            ok "engine $e interrupted the CPU ($uio events $before -> $after)"
         else
-            kill $killer 2>/dev/null
-            bad "engine $e did not interrupt within 5 s (uio$u)"
+            bad "engine $e: $uio read finished without a new event"
         fi
-        wr $(ereg $e $ACK) 0x1
-        printf '\001\000\000\000' > /dev/uio$u 2>/dev/null || true
-    done
-fi
+    else
+        kill $killer 2>/dev/null
+        bad "engine $e did not interrupt within 5 s ($uio)"
+    fi
+    wr "$(ereg "$e" "$ACK")" 0x1
+    printf '\001\000\000\000' 2>/dev/null > "/dev/$uio" ||
+        bad "engine $e: cannot re-arm /dev/$uio after ACK"
+    [ "$e" != "2" ] || give_mig_back
+done
 
 echo ""
 if [ $fails -eq 0 ]; then

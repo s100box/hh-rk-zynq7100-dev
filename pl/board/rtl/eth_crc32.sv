@@ -14,54 +14,53 @@
 
 module eth_crc32 (
     input  logic        clk,
-    input  logic        rst,        // synchronous, active high: reload all ones
-    input  logic        en,         // consume `data` this cycle
-    input  logic [7:0]  data,
-    output logic [31:0] crc,        // the running register
-    output logic [31:0] fcs         // what to transmit, ready to send LSB first
+    input  logic        rst,   // synchronous, active high: reload all ones
+    input  logic        en,    // consume `data` this cycle
+    input  logic [ 7:0] data,
+    output logic [31:0] crc,   // the running register
+    output logic [31:0] fcs    // what to transmit, ready to send LSB first
 );
 
-    logic [31:0] c;
+  logic [31:0] c;
 
-    // Eight bits of the shift, unrolled. Written as a function so the loop is
-    // visible rather than as 32 hand-derived XOR terms, which is where
-    // hand-written CRCs usually go wrong.
-    function automatic logic [31:0] step8(input logic [31:0] cur,
-                                          input logic [7:0]  d);
-        logic [31:0] v;
-        logic        fb;
-        int          i;
-        begin
-            v = cur;
-            for (i = 0; i < 8; i++) begin
-                fb = v[31] ^ d[i];              // LSB of the byte first
-                v  = {v[30:0], 1'b0};
-                if (fb) v = v ^ 32'h04C1_1DB7;
-            end
-            return v;
-        end
-    endfunction
-
-    always_ff @(posedge clk) begin
-        if (rst)      c <= 32'hFFFF_FFFF;
-        else if (en)  c <= step8(c, data);
+  // Eight bits of the shift, unrolled. Written as a function so the loop is
+  // visible rather than as 32 hand-derived XOR terms, which is where
+  // hand-written CRCs usually go wrong.
+  function automatic logic [31:0] step8(input logic [31:0] cur, input logic [7:0] d);
+    logic [31:0] v;
+    logic        fb;
+    int          i;
+    begin
+      v = cur;
+      for (i = 0; i < 8; i++) begin
+        fb = v[31] ^ d[i];  // LSB of the byte first
+        v  = {v[30:0], 1'b0};
+        if (fb) v = v ^ 32'h04C1_1DB7;
+      end
+      return v;
     end
+  endfunction
 
-    assign crc = c;
+  always_ff @(posedge clk) begin
+    if (rst) c <= 32'hFFFF_FFFF;
+    else if (en) c <= step8(c, data);
+  end
 
-    // Transmitted inverted and bit-reversed within the register, so that
-    // sending fcs[7:0] then [15:8] then [23:16] then [31:24] puts the bits on
-    // the wire in the order the standard wants.
-    function automatic logic [31:0] bitrev32(input logic [31:0] v);
-        logic [31:0] o;
-        int i;
-        begin
-            for (i = 0; i < 32; i++) o[i] = v[31 - i];
-            return o;
-        end
-    endfunction
+  assign crc = c;
 
-    assign fcs = ~bitrev32(c);
+  // Transmitted inverted and bit-reversed within the register, so that
+  // sending fcs[7:0] then [15:8] then [23:16] then [31:24] puts the bits on
+  // the wire in the order the standard wants.
+  function automatic logic [31:0] bitrev32(input logic [31:0] v);
+    logic [31:0] o;
+    int i;
+    begin
+      for (i = 0; i < 32; i++) o[i] = v[31-i];
+      return o;
+    end
+  endfunction
+
+  assign fcs = ~bitrev32(c);
 
 endmodule
 

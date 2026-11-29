@@ -70,7 +70,7 @@ else
     echo "  active:        ${H_ACT}x${V_ACT}"
     echo "  total:         ${H_TOT}x${V_TOT}"
     echo "  frames seen:   $FRAMES"
-    echo "  stalls:        $STALLS   (frames abandoned because the VDMA was not ready)"
+    echo "  stalls:        $STALLS   (partial frames accepted by the capture FIFO)"
 fi
 echo "  DE seen:       $(( FLAGS & 1 ))"
 echo "  HS seen:       $(( (FLAGS >> 1) & 1 ))   polarity high: $(( (FLAGS >> 4) & 1 ))"

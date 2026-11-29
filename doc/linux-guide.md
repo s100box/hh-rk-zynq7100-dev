@@ -34,7 +34,7 @@ paths unless a procedure explicitly changes directory.
 
 A from-source U-Boot and Linux for the RK-ZYNQ7100 (XC7Z100-2FFG900), built with Buildroot. It boots three ways:
 
-1. **From a microSD card**. Write `sdcard.img` to a card, set SW1 to SD and power up: SPL, U-Boot, the bitstream, the kernel and the root filesystem all come from the card. See "Boot from an SD card". ⚠ With SW1 at SD this has not yet been run. With SW1 at QSPI and a card in the slot, U-Boot's distro boot finds the card's `extlinux` first and boots the card's kernel, root (`root=/dev/mmcblk0p2`) and bitstream, and that has.
+1. **From a microSD card**. Write `sdcard.img` to a card, set SW1 to SD and power up: SPL, U-Boot, the bitstream, the kernel and the root filesystem all come from the card. See "Boot from an SD card". ⚠ With SW1 at SD this has not been run. With SW1 at QSPI and a card in the slot, U-Boot's distro boot finds the card's `extlinux` first and boots the card's kernel, root (`root=/dev/mmcblk0p2`) and bitstream, and that has.
 2. **From the board's own flash**: SPL and U-Boot in QSPI, the root on the eMMC, and nothing attached. See "Installing to eMMC and QSPI".
 3. **Over the network**, the development loop. JTAG-load U-Boot and it TFTP-boots Linux on its own, so a new kernel or root filesystem runs without writing any flash. See "Boot over the network: JTAG, then TFTP".
 
@@ -48,11 +48,11 @@ A from-source U-Boot and Linux for the RK-ZYNQ7100 (XC7Z100-2FFG900), built with
 | LEDs and keys | ✅ LED1–4 as `/sys/class/leds` (LED1 on the heartbeat trigger) and KEY1–4 as an input device via `gpio-keys`, both over EMIO GPIO. LED8 stays in the fabric as the PL's own heartbeat. |
 | 40-pin header J8 | ✅ All 34 pins as Linux GPIOs (72–105) with `gpio-line-names` naming each by its physical header pin. Walking-ones test passes; `pl/tools/j8test.sh`. |
 | PL → PS DRAM (`S_AXI_HP`) | ✅ Two AXI masters in the fabric at **798 MB/s** each, 0 errors, cross-verified between ports. |
-| Fabric interrupt (`IRQ_F2P`) | ✅ Six lines. GIC 61, 62 and 66 are the three BIST engines, shown as `pl-bist`; 61 and 62 are verified to wake a blocked `/dev/uio` reader (`bisttest.sh` tests those two). GIC 63 and 64 are the HDMI and camera VDMAs', handled by `xilinx_dma`, and 65 the CSI-2 receiver's. |
+| Fabric interrupt (`IRQ_F2P`) | GIC 61 and 62 are verified to wake a blocked `/dev/uio` reader. Engine 2 uses GIC 66; its wake has not been checked on the board. GIC 63 and 64 serve the HDMI and camera VDMAs, and 65 serves the CSI-2 receiver. |
 | Oscillators | ✅ All four clocks the fabric has no other use for, counted from Linux: 50.000 MHz, 78.125 MHz (the GTX ref ÷2, through SFP1's user clock at the reset rate), 75.000 MHz (SATA ref ÷2), 200.001 MHz. |
 | PL DDR3 from the fabric | ✅ **392 MB/s** through the MIG, 0 errors over 16 MB, with the CPU-altered-word test confirming the engine and the CPU address the same memory. `pl/tools/bisttest.sh -b 0x80000000` with the `ddr` design. |
-| HDMI output | ◐ Pixel clock, CEA timing and a test pattern in the fabric; with HDMI1 looped to HDMI2 the ADV7511 sees a real HPD and the ADV7611 at the far end reports TMDS detected and locked (`pl/tools/hdmitest.sh`; `-f` forces HPD with no cable). **No monitor has shown a picture yet.** Audio is impossible on this board. |
-| HDMI input | ✅ **`/dev/video0`**, from `adv7604` + `xilinx_dma` + `xilinx-vipp`, all mainline and all already built in. With HDMI1 looped to HDMI2 it captures 1280x720p60 at `BGR3`; ten frames are exactly 27,648,000 bytes every color bar and the border on the exact pixel, and a static row byte-identical between frames. Boot `zynq-rkz7100-hdmirx.dtb`, give the receiver an EDID (`v4l2-ctl -d /dev/v4l-subdev0 --set-edid=type=hdmi`, or it holds HPD low and the transmitter powers down), and run `pl/tools/hdmirxtest.sh -c`. Needs the `0001-xilinx-vip-...` patch in `board/patches/linux/`. |
+| HDMI output | ◐ Pixel clock, CEA timing and a test pattern in the fabric; with HDMI1 looped to HDMI2 the ADV7511 sees a real HPD and the ADV7611 at the far end reports TMDS detected and locked (`pl/tools/hdmitest.sh`; `-f` forces HPD with no cable). **No monitor has shown a picture.** Audio is impossible on this board. |
+| HDMI input | ✅ **`/dev/video0`**, from `adv7604` + `xilinx_dma` + `xilinx-vipp`, all mainline and all already built in. With HDMI1 looped to HDMI2 it captures 1280x720p60 at `BGR3`; ten frames are exactly 27,648,000 bytes, every color bar and the border land on the exact pixel, and a static row is byte-identical between frames. Boot `zynq-rkz7100-hdmirx.dtb`, give the receiver an EDID (`v4l2-ctl -d /dev/v4l-subdev0 --set-edid=type=hdmi`, or it holds HPD low and the transmitter powers down), and run `pl/tools/hdmirxtest.sh -c`. Needs the `0001-xilinx-vip-...` patch in `board/patches/linux/`. |
 | Camera (J9) | ✅ **`/dev/video1`**: an OV5647 through `ov5647` + `xilinx-csi2rxss` + `xilinx-vipp`, RAW10 in all four sensor modes up to 2592x1944, whole frames, exact color bars and no damaged packet; streams restart. `pl/tools/camtest.sh`. See "The camera". |
 | USB host (USB-A) | ✅ `Found SMSC USB3320 ULPI transceiver`, `ULPI integrity check: passed`, `EHCI Host Controller`, `USB 2.0 started`. A Verbatim STORE N GO enumerates as `/dev/sda`, 14.4 GB FAT32. 64 MB written and read back with a matching md5 after dropping caches: **6.8 MB/s written** (with `conv=fsync`; without it dd reports the page cache, not the stick) and **22.8 MB/s read**; a second run gave 5.8 and 21.9. The `-110` a PHY without its reset pulse gives is covered under "The USB PHY reset on MIO7". |
 | PL Ethernet (RJ2) | ✅ **`eth1`**: GEM1 over EMIO, through a GMII-to-RGMII core in the full bitstream, to PHY2. DHCP and ping at 1000, 100 and 10 Mb/s; `iperf3` **666–674 Mbit/s** in and **562–807 Mbit/s** out, and a 60 s, 4.8 GB receive run with no receive error. `pl/tools/eth2test.sh`. See "The Ethernet PHYs". |
@@ -152,7 +152,7 @@ RKZ7100_BITSTREAM=<pl build dir>/rkz7100_pl.bit linux/build.sh
 - **`BUILDROOT_VERSION`** (default `2025.02.6`) is the tag cloned, and **`JOBS`** (default `nproc`) the parallel make jobs.
 
 After the build, `build.sh` checks these instead of trusting the configuration:
-1. U-Boot's `.config` points `XILINX_PS_INIT_FILE` at our `ps7_init_gpl.c`.
+1. U-Boot's `.config` points `XILINX_PS_INIT_FILE` at this repository's `ps7_init_gpl.c`.
 2. SPL actually compiled it (`spl/board/xilinx/zynq/ps_init_gpl.o` exists; that object is only built when the setting is honored).
 3. The `bootcmd` carries the requested TFTP server, or none.
 4. The U-Boot device tree is newer than its DTS (a failed DTS compile leaves the old one in place).
@@ -215,7 +215,7 @@ distro boot, which finds `extlinux.conf` on the card.
 linux/stage-tftp.sh <tftproot>        # IMAGES=<dir> to stage from another images directory
 ```
 
-**2. Serve it.** The workspace uses the Rust
+**2. Serve it.** One option is the Rust
 [hh-tftpd](https://github.com/s100box/hh-tftpd/blob/main/README.md).
 It has no crate dependencies and supports `blksize` negotiation. That sibling
 is optional: another TFTP server with block-size support, such as tftpd-hpa or
@@ -228,13 +228,12 @@ cargo run --release --manifest-path ../hh-tftpd/Cargo.toml -- \
   --root <tftproot> --port 6969
 ```
 
-This needs stable Rust. The example uses 6969 so it can coexist with a server
-already serving other rigs on UDP 69; build U-Boot with `TFTP_PORT=6969` too.
+This needs stable Rust. The example uses 6969 so it can coexist with another
+server on UDP 69; build U-Boot with `TFTP_PORT=6969` too.
 Omit `--port` to use the default 69 when that port is available. The root must
 exist and contain the files staged in step 1. Transfers are read-only unless
-an upload directory is explicitly enabled. An existing shared instance can
-also use `--client <board-ip>=<tftproot>` to select a root per board; preserve
-its existing mappings when configuring it. The
+an upload directory is explicitly enabled. A shared instance can
+also use `--client <board-ip>=<tftproot>` to select a root per board. The
 [server design](https://github.com/s100box/hh-tftpd/blob/main/doc/hh-tftpd-design.md) documents the host tool.
 
 **When something else owns UDP 69** on the TFTP server, build with `TFTP_PORT=6969` and serve on that port instead. U-Boot is built with `CONFIG_TFTP_PORT`, and the `bootcmd` sets `tftpdstp`.
@@ -421,7 +420,8 @@ Everything else on this board is a **PL** peripheral: it has no PS driver and
 does not exist until a bitstream is loaded. Most of it works -- the LEDs
 and keys, the fan, all three I2C buses, the 40-pin header, HDMI in and out,
 the MIPI camera, the PL PHY's MDIO, the SFP control pins and the SFP
-transceivers are all covered elsewhere in this file or in `pl/README.md`. What
+transceivers are all covered elsewhere in this file or in the
+[PL design](hh-rk-zynq7100-design.md). What
 remains untouched is PCIe, SATA and the FMC.
 
 ## U-Boot in QSPI is a legacy image, not a FIT
@@ -748,8 +748,20 @@ engine finishes:
  41:          2          0  GIC-0  62 Level     pl-bist
 ```
 
-(Engines 0 and 1, which `bisttest.sh` fires; engine 2's line, GIC 66, has a
-node too, `pl_bist2`, and is not exercised by the script.)
+The trace above is from the hardware check of engines 0 and 1.
+`bisttest.sh` finds each selected engine's UIO node by register
+address and checks for an event after one read-only burst. For engine 2,
+it claims the MIG before starting and returns it after acknowledging the
+interrupt. To check only engine 2 on the board build, use
+`sh pl/tools/bisttest.sh -e 2` with a disposable PL DDR3 range. The script
+also runs its ordinary memory write-and-read checks on that range.
+The engine 2 wake still needs a physical board run.
+
+The shipped device tree describes the full `board` design. Its BIST
+nodes use the `0x80100000` register base. The `ddr` design uses
+`0x80000000`, with engine 2 at `0x800000C0` on SPI 31. With the shipped
+tree, `bisttest.sh -b 0x80000000` uses polling and skips the interrupt checks.
+A matching device tree is required for UIO on the `ddr` design.
 
 ⚠ **`uio_pdrv_genirq.of_id=generic-uio` is not optional.** That driver's
 device-tree match table is declared empty and filled in from a module
@@ -819,13 +831,13 @@ useless.
 
 | | `eth0` (PS, RJ1) | `eth1` (PL, RJ2) |
 |---|---|---|
-| Address (this board's) | `02:00:da:b9:ee:0e` | `02:00:da:b9:ee:0f` |
+| Address (example) | `02:00:12:34:56:0e` | `02:00:12:34:56:0f` |
 | EEPROM offset | `0x20` | `0x26` |
 | Read by | U-Boot's `PREBOOT`, which forces it into `ethaddr` and stamps it into the kernel's device tree as `local-mac-address` | Linux, through an nvmem cell |
 
 Both are locally administered (`02:` -- bit 1 set, so neither can collide with
-a real OUI). Deriving eth0's from the eMMC serial (`mmc cid`; `0xdab9ee0e`
-above) makes it reproducible if the EEPROM is cleared; eth1's is the next one
+a real OUI). Deriving eth0's from the eMMC serial (`mmc cid`; `0x1234560e`
+in this example) makes it reproducible if the EEPROM is cleared; eth1's is the next one
 up.
 
 To change one, write six bytes and reboot -- `seek=32` for eth0, `seek=38`
@@ -870,14 +882,14 @@ so the ordering is the whole design:
    leaves it alone.
 
 ⚠ **`setenv -f`, not `setenv`.** U-Boot probes the Ethernet during `Net:`,
-which runs *before* `preboot`, so by the time we read the EEPROM it has
+which runs *before* `preboot`, so by the time `preboot` reads the EEPROM it has
 already invented a random address and write-protected `ethaddr`. A plain
 `setenv` fails with `Can't overwrite "ethaddr"` and the random one survives —
 silently, because preboot's output scrolls past. The boot log still shows the
 `using random MAC address` warning from that earlier probe; that is expected,
 and the address Linux ends up with is the one that matters.
 
-⚠ **`setexpr.b` drops leading zeros**, so this builds `2:0:da:b9:ee:e`.
+⚠ **`setexpr.b` drops leading zeros**, so this builds `2:0:12:34:56:e`.
 U-Boot parses each colon-separated field as hex, so that *is* `02:00:...:0e` —
 `net list` confirms it. A blank EEPROM reads `0xFF`, and `ff:ff:ff:ff:ff:ff`
 is the broadcast address, so `preboot` refuses to use it.
@@ -961,7 +973,7 @@ Those are the CPUs' limits, not the link's, and on par with `eth0`.
 `pl/tools/eth2test.sh` repeats the speed walk; for throughput it leaves `eth1`
 up alone with `-k`, and `iperf3 -s` here with `iperf3 -c` on a host measures
 it. The core's own view of the link is at `0xF4` in the register file (see
-`pl/README.md`).
+section 13.2 of the [PL design](hh-rk-zynq7100-design.md#132-registers)).
 
 ⚠ **Test one port with the other down.** Both ports are on the same LAN, and
 Linux answers ARP for any local address on any interface by default, so with
@@ -1028,7 +1040,7 @@ the HDMI receiver does not probe it is `/dev/media0`. Find it by bus info
 ⚠ **`xilinx-csi2rxss` stops the stream on a full line buffer.** Its
 "Stream Line Buffer Full!" interrupt disables the core until the stream
 stops, with the sensor still sending. `cam_guard` in the PL exists so that
-never happens -- see "The camera" in `pl/README.md`.
+never happens -- see "7. Camera" in the [PL design](hh-rk-zynq7100-design.md#7-camera).
 
 ## Die temperature and the fan
 
@@ -1128,7 +1140,8 @@ The TTC waveform's resting level at
 after a step down from 255 — but neither resting level has edges, and the PL
 reads "no waveform" as "cool the part". To actually stop the fan, set
 `FAN_CTRL[1]` in the PL: `devmem 0x8010001C 32 2` with the `board/` design
-loaded, and `0` to give it back. `../pl/README.md` has the detail.
+loaded, and `0` to give it back. The
+[force-off control](hh-rk-zynq7100-design.md#25-force-off-control) has the detail.
 
 ### Fan speed, two ways
 
@@ -1213,7 +1226,7 @@ The script writes `<outdir>/ps7_init.tcl`. The shared content cache under
 `<outdir>/boot-init/` includes configuration/generator contents and the Vivado
 version in its key; a missing cached Tcl is regenerated. Refused, unreadable,
 or mismatched settings and missing/empty products fail the build. A failed
-regeneration removes the previously published top-level Tcl. Vendor output
+regeneration removes any top-level Tcl left by an earlier run. Vendor output
 and any notices it contains are preserved without rewriting it.
 
 `PYTHON3` can select the Python executable used by the shared cache. On Windows,
@@ -1254,5 +1267,5 @@ could not, and every step has been run on this board:
 6. **`mmc` in U-Boot and `/dev/mmcblk0`, `/dev/mmcblk1` in Linux.** SD and eMMC.
 7. **`sf probe` reporting 64 MiB, and `mtdinfo`.** QSPI, from both sides: `sf probe`, `sf erase`/`sf write` and a `cmp.b` read-back from U-Boot, and `mtdinfo` plus a verified `flashcp` of the 2 MiB boot image from Linux. The board boots out of the flash either way.
 8. **`lsusb` with a stick on USB-A, and a gadget on USB-C.** A USB stick enumerates as `/dev/sda` on the host tree, and on the `-usbdev` tree an ACM gadget reaches `configured` at high speed on a PC. See "USB device mode".
-9. **A bitstream through the FPGA manager.** `bit2bin.py` then `/sys/class/fpga_manager/fpga0/firmware`; `state` reads `operating`, and the PL answers on M_AXI_GP0. See [`../pl/README.md`](../pl/README.md).
+9. **A bitstream through the FPGA manager.** `bit2bin.py` then `/sys/class/fpga_manager/fpga0/firmware`; `state` reads `operating`, and the PL answers on M_AXI_GP0 and GP1. See [`../pl/README.md`](../pl/README.md).
 10. **`sensors`, and the board cooling itself.** On a cold standalone boot: the bitstream loaded at boot, the XADC's die temperature and rails in hwmon, `fan1_input` in rpm from the tachometer, and a thermal zone holding the fan at its idle state with nothing done by hand. See "Die temperature and the fan".

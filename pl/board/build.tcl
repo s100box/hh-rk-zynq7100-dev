@@ -71,7 +71,7 @@ set ps [get_ips ps7_rkz7100]
 
 # ⚠ The whole list in ONE call. Applied one property at a time the IP
 # validates each against the state so far and refuses the 1.8V MIO settings
-# before bank 501 has moved off its 3.3V default -- see ../../linux/gen_ps7.tcl;
+# before bank 501 has moved off its 3.3V default -- see ../../linux/ps7_init_build.tcl;
 # a refusal there costs fourteen MIO pins. PCW_ACT_* are values
 # Vivado computes; one refused key would sink the whole call.
 # Every port enabled here has a master on it. An enabled port with nothing

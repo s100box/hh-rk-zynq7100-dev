@@ -189,7 +189,7 @@ CONFIG_CMD_USB=y
 #     eth probes during "Net:", which runs BEFORE preboot -- and `ethaddr` is
 #     write-protected once set. Without -f the write fails with
 #     "Can't overwrite ethaddr" and the random address survives.
-#   * `setexpr.b` prints without leading zeros, so this builds `2:0:da:b9:ee:e`.
+#   * `setexpr.b` prints without leading zeros, so this builds `2:0:12:34:56:e`.
 #     U-Boot parses each colon-separated field as hex, so that IS 02:00:...:0e;
 #     `net list` confirms it.
 #   * the `test ${m0} != ff` guard. A blank EEPROM reads all 0xFF, and

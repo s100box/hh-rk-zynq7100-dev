@@ -17,23 +17,23 @@
 module emio_pads #(
     parameter integer N = 1
 ) (
-    input  wire [N-1:0] gpio_o,   // from PS7 GPIO_O
-    input  wire [N-1:0] gpio_t,   // from PS7 GPIO_T, 1 = release the pin
-    output wire [N-1:0] gpio_i,   // to PS7 GPIO_I
+    input  wire [N-1:0] gpio_o,  // from PS7 GPIO_O
+    input  wire [N-1:0] gpio_t,  // from PS7 GPIO_T, 1 = release the pin
+    output wire [N-1:0] gpio_i,  // to PS7 GPIO_I
     inout  wire [N-1:0] pad
 );
 
-    genvar i;
-    generate
-        for (i = 0; i < N; i = i + 1) begin : g_pad
-            IOBUF pad_buf (
-                .I  (gpio_o[i]),
-                .T  (gpio_t[i]),
-                .O  (gpio_i[i]),
-                .IO (pad[i])
-            );
-        end
-    endgenerate
+  genvar i;
+  generate
+    for (i = 0; i < N; i = i + 1) begin : g_pad
+      IOBUF pad_buf (
+          .I (gpio_o[i]),
+          .T (gpio_t[i]),
+          .O (gpio_i[i]),
+          .IO(pad[i])
+      );
+    end
+  endgenerate
 
 endmodule
 

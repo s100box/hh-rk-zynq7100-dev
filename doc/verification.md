@@ -3,7 +3,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 Howard M. Harte -->
 
-See the [README](../pl/sim/README.md) for orientation. Commands use repository-root
+See the [simulation README](../pl/sim/README.md) for orientation. Commands use repository-root
 paths unless a procedure explicitly changes directory.
 
 **Contents**
@@ -15,20 +15,21 @@ paths unless a procedure explicitly changes directory.
 - [The block-RAM check](#the-block-ram-check)
 - [Regenerating the stubs](#regenerating-the-stubs)
 - [Coverage](#coverage)
+- [Recovery and backpressure regressions](#recovery-and-backpressure-regressions)
 
 ```
 PATH="$HOME/oss-cad-suite/bin:$PATH" pl/sim/run.sh   # or wherever iverilog lives
 ```
 
-Seventeen benches, run by Icarus Verilog; an elaboration of each top level
+Eighteen benches, run by Icarus Verilog; an elaboration of each top level
 against its IP stubs; a Verilator lint of each top level; and a Yosys check
 that `fb_reader`'s line buffers map to block RAM. The whole run
 takes a few minutes, most of it `hdmi_rx_capture_tb`. Exits non-zero if any
 step fails, so it works as a gate.
 
 ⚠ On a Windows host iverilog loads its DLLs from `PATH` and exits 127 with no
-message when it gets the wrong ones. Shared tool discovery used by `run.sh`
-puts both oss-cad-suite's `bin` and `lib` on PATH. The runner also requires
+message when it gets the wrong ones. Put oss-cad-suite's `bin` on PATH;
+`run.sh` puts its `lib` directory ahead of it. The runner also requires
 Python 3.10+ and the `retrosim-build` sibling.
 
 Verilator and Yosys are optional: without `verilator_bin` or `yosys` on
@@ -49,9 +50,9 @@ builds the same lists; a new bench is a new `.f` file.
 
 | Bench | What it pins down |
 |---|---|
-| `axi4_regs_tb` | the register file, AXI3 bursts, the sub-block windows, and a **read and a write on the same cycle** |
+| `axi4_regs_tb` | register windows, concurrent reads and writes, AXI3 FIXED, INCR and WRAP addressing, byte strobes, and error recovery |
 | `axi_bist_axi4_tb` | the BIST engine at 32 bits / AXI4 / 12-bit ID port, the MIG's dialect |
-| `axi_bist_tb` | the AXI master: clean run, a **valid word moved to the wrong address**, a flipped bit, a slave that stops answering |
+| `axi_bist_tb` | clean runs, valid data at the wrong address, flipped bits, AXI error responses, and watchdog recovery on all five channels |
 | `axi_owner_tb` | the MIG ownership switch, using two real BIST engines as masters, including a response that arrives with nothing outstanding and a refused 256-beat read that must get exactly 256 beats |
 | `axis_cdc_fifo_tb` | the pixel clock to AXI clock crossing, at three clock ratios |
 | `cam_guard_tb` | the camera guard: the CSI-2 receiver is never stalled, and a downstream stall costs one frame, not the stream |
@@ -59,11 +60,12 @@ builds the same lists; a new bench is a new `.f` file.
 | `eth_crc32_tb` | the FCS against the published check value, from outside this design |
 | `eth_mac_tb` | TX→RX loopback: the SFD, padding to the minimum, the FCS verdict, and recovery after a bad frame |
 | `fan_ctrl_tb` | the fan's inverted PWM, the full-speed fallback to the exact clock, force-off, and the tachometer count |
-| `fb_reader_tb` | the framebuffer scanout, with **every pixel its own address**; no line late in normal frames, late lines counted when reads are held off, and a whole picture again after |
+| `fb_reader_tb` | framebuffer pixel addresses with packed and padded lines, starvation and recovery, and draining up to 512 outstanding reads |
 | `freq_ctr_tb` | three live clocks and one that never ticks |
-| `gtx_prbs_tb` | the SFP PRBS exerciser against a model of the transceiver: register decode, the clock crossings, exact error and cycle counts, and the DRP rate change |
+| `gtx_prbs_tb` | the SFP PRBS exerciser against a transceiver model: register decode, clock crossings, exact error and cycle counts, and DRP programming, timeout and recovery |
 | `hdmi_out_tb` | the whole HDMI output: each mode's pixel clock computed from its MMCM settings (720p and 1080p exact to 1 ppm), MMCM lock and reset, the ODDR clock, and **the pixel arriving with the DE and syncs that describe it** |
 | `hdmi_rx_capture_tb` | the HDMI input capture block at 720p, 1080p and 640×480, with **every pixel carrying its own coordinates**, a cold start in 640×480's vertical blank whose first frame must be captured, and a dead pixel clock that must read as no measurement |
+| `hdmi_rx_control_tb` | stable AXI-stream beats under backpressure, truncation diagnostics, and disable and re-enable with a beat pending |
 | `video_timing_tb` | one line each of 720p, 1080p and 640×480 and a whole 640×480 frame, against CEA-861 constants written out a second time |
 | `video_tpg_tb` | the test pattern: border, bar edges, moving bar and ramp, each on its exact pixel |
 
@@ -173,7 +175,7 @@ source list after HDL or include changes; see the
 [shared helper contract](https://github.com/s100box/retrosim-build/blob/main/doc/host-services.md#3-manifest-benches-and-coverage).
 
 The [coverage baseline](coverage.md) owns the per-file figures, collection
-revisions and uncovered-case triage for all seventeen benches. The top levels
+revisions and uncovered-case triage for all eighteen benches. The top levels
 are checked separately by elaboration and lint; they are not instantiated by
 the coverage benches. Rerun the full suite after RTL, manifest or bench changes.
 
@@ -181,14 +183,47 @@ the coverage benches. Rerun the full suite after RTL, manifest or bench changes.
 
 - `axi4_regs_tb` stalls both beats of a counter/status burst while live values
   change, then checks that a fresh access sees the new value.
+  It checks all 16 write strobe masks on each sub-block, then tests a burst
+  crossing from the core to a sub-block. The burst applies valid beats and
+  holds its error response and ID until the master accepts them.
+  Separate cases check FIXED and WRAP writes, byte-lane assembly across an
+  INCR burst, and every legal WRAP length at each supported read beat size.
+  Invalid geometry drains with SLVERR, retains its response ID and last-beat
+  timing under backpressure, and allows the next valid transaction. Core
+  register tests check individual `FAN_CTRL` and `AUX` byte lanes, LED8 manual
+  override and return to automatic mode, and writes to the read-only ID.
 - `axi_owner_tb` requests handover with AW and AR stalled, verifies the offers
   persist, and holds responses before allowing the switch. It also offers W
   before AW, checks a slave whose AWREADY waits for WVALID, and drains a partial
-  data burst accepted before its address before changing ownership.
+  data burst accepted before its address before changing ownership. A timed-out
+  BIST run with four accepted writes retains ownership until all four retire.
 - `axi_bist_tb` stops write and read runs before address acceptance, then
   checks that exactly the offered burst drains without a watchdog. Write data
   must be offered while AWREADY is low to avoid a legal slave dependency
-  deadlocking the master. The bench also samples the memory model's randomized
-  stall decisions to check their configured probability.
+  deadlocking the master. The watchdog cases check stable stalled offers,
+  frozen results after late error responses, rejected restarts during the drain,
+  clean restarts afterward, and a handshake on the watchdog deadline. Separate
+  read and write runs check saturated error counts, first-error address retention,
+  and ignored burst-count and seed writes while active. A zero ACK bit and
+  writes to reserved registers leave the completed result and IRQ intact.
+  The bench also checks the memory model's configured stall probability.
+- `gtx_prbs_tb` withholds the first and second DRP read replies and a
+  mid-sequence write reply. It checks the deadline, the last applied rate,
+  reset retention, per-port isolation, and a full rewrite on retry. It
+  also checks SFP2's independent error injection, counter reset, rate retry and
+  reserved-rate rejection. A rate request queued before a raw timeout waits for
+  the raw reply. Later register writes cannot change a queued raw write.
+- `hdmi_rx_control_tb` compares exact transferred frame prefixes while
+  holding SOF, EOL and ordinary pixels. It checks the stall count before
+  and after a truncated SOF transfers, and verifies that re-enable waits
+  for a new frame boundary. Two saturated intervals followed by a normal frame
+  check that capture retains frame synchronization across signal interruptions.
+  The timing snapshots also check HS/VS polarity and vertical total after
+  the sync-duration and HS-edge counters saturate.
+- `fb_reader_tb` checks that a frame boundary or disable retains a stalled
+  read address and waits for all old responses. One case accepts an address
+  on the same cycle as an old RLAST. Another fills the entire outstanding
+  queue before returning any responses. The first new request must use the
+  new frame base address.
 - `fan_ctrl_tb` seeds the tachometer near saturation and checks both interior
   pulses and a pulse on the measurement boundary.

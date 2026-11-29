@@ -13,6 +13,7 @@
 #   5. if anything under pl/*/rtl or pl/sim is staged: pl/sim/run.sh -- every
 #      bench, and the elaboration and Verilator lint of both top levels
 #      (a few minutes)
+#   6. when RTL, simulation, or style configuration changes: Verible
 #
 # Enable once per clone:    git config core.hooksPath .githooks
 # Bypass for a work-in-progress commit:   git commit --no-verify
@@ -36,7 +37,9 @@ cd "$top"
 # include -- would pass here and fail in every fresh clone.
 sh_files=$(git ls-files '*.sh')
 py_files=$(git ls-files '*.py')
-rtl_staged=$(git diff --cached --name-only | grep -E '^pl/(board|ddr)/rtl/|^pl/sim/' || true)
+staged_files=$(git diff --cached --name-only)
+rtl_staged=$(printf '%s\n' "$staged_files" | grep -E '^pl/(board|ddr)/rtl/|^pl/sim/' || true)
+style_staged=$(printf '%s\n' "$staged_files" | grep -E '^(\.githooks/pre-commit|\.verible\.format|\.rules\.verible(_legacy)?_lint)$' || true)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 git checkout-index -a --prefix="$stage/"
@@ -60,6 +63,17 @@ if [ -n "$py" ]; then
     "$py" -m unittest discover -s linux/tests
 else
     echo "  (no python -- skipping the Python checks)"
+fi
+
+if [ -n "$rtl_staged$style_staged" ]; then
+    echo "[pre-commit] RTL style: pl/sim/lint.sh"
+    style_status=0
+    bash pl/sim/lint.sh || style_status=$?
+    case $style_status in
+        0) ;;
+        2) echo "  (Verible missing -- the style gate was NOT run)" ;;
+        *) exit "$style_status" ;;
+    esac
 fi
 
 if [ -n "$rtl_staged" ]; then
